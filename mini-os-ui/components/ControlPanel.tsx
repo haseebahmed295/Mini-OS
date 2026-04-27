@@ -59,7 +59,8 @@ export default function ControlPanel({
     return () => document.removeEventListener("mousedown", handler);
   }, [scenarioOpen]);
 
-  const disabled = mounted && (!wasmReady || isFinished);
+  const disabled    = mounted && (!wasmReady || isFinished);
+  const backDisabled = mounted && (!canStepBack || isRunning);
   const digits = String(clock).padStart(4, "0").split("");
 
   return (
@@ -89,7 +90,7 @@ export default function ControlPanel({
       {/* Playback */}
       <Tooltip>
         <TooltipTrigger render={<span />}>
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onStepBack} disabled={!canStepBack || isRunning}>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onStepBack} disabled={backDisabled}>
             <TrackPreviousIcon className="mr-1" />Back
           </Button>
         </TooltipTrigger>
@@ -150,21 +151,22 @@ export default function ControlPanel({
       <SimSettings config={config} onApply={onApplyConfig} />
       <AddProcess config={config} onAdd={onAddProcess} />
 
+      <Separator orientation="vertical" className="h-6" />
+
+      {/* Reset — always available */}
+      <Tooltip>
+        <TooltipTrigger render={<span />}>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onApplyConfig(config)} disabled={isRunning}>
+            <ReloadIcon className="mr-1" />Reset
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Restart with current settings</TooltipContent>
+      </Tooltip>
+
       {isFinished && (
-        <>
-          <Separator orientation="vertical" className="h-6" />
-          <Badge variant="outline" className="gap-1 text-xs text-green-600 border-green-600 py-0">
-            <CheckCircledIcon />Done
-          </Badge>
-          <Tooltip>
-            <TooltipTrigger render={<span />}>
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onApplyConfig(config)}>
-                <ReloadIcon className="mr-1" />Reset
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Restart with current settings</TooltipContent>
-          </Tooltip>
-        </>
+        <Badge variant="outline" className="gap-1 text-xs text-green-600 border-green-600 py-0">
+          <CheckCircledIcon />Done
+        </Badge>
       )}
 
       {!wasmReady && (

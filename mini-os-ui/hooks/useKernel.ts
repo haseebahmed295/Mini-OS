@@ -22,104 +22,164 @@ export interface KernelConfig {
   processes: ProcessConfig[];
 }
 
+/**
+ * Build a page-access string for a process.
+ * The working set pages are listed first (one fault each on first access),
+ * then repeated in round-robin order to fill exactly `burst` entries.
+ * This means every process loads ALL its pages at startup, then only hits.
+ *
+ * Example: pages([10,11,12], 8) → "10,11,12,10,11,12,10,11"
+ */
+function pages(workingSet: number[], burst: number): string {
+  const result: number[] = [];
+  for (let i = 0; i < burst; i++) {
+    result.push(workingSet[i % workingSet.length]);
+  }
+  return result.join(",");
+}
+
 export const DEFAULT_CONFIG: KernelConfig = {
-  algorithm: "RR",
+  algorithm: "FCFS",
   quantum: 2,
   frames: 8,
   replacementPolicy: "FIFO",
-  processes: [
-    { pid: 1, arrival: 0, burst: 5, pages: "10,11,12,10,13", workloadType: "CPU" },
-    { pid: 2, arrival: 0, burst: 4, pages: "20,21,22,20",    ioOps: "2,3",  workloadType: "I/O" },
-    { pid: 3, arrival: 0, burst: 5, pages: "30,31,30,32,33", ioOps: "2",    workloadType: "Mixed" },
-  ],
+  processes: [],
 };
 
-export type PresetName = "default" | "cpu_bound" | "memory_thrash" | "deadlock_danger" | "mlfq_demo" | "mlfq_full";
+export type PresetName =
+  | "convoy"
+  | "thrashing_trap"
+  | "deadlock_mutex"
+  | "mlfq_interactive"
+  | "cold_start"
+  | "stress_test";
 
 export const PRESETS: Record<PresetName, { label: string; description: string; config: KernelConfig }> = {
-  default: {
-    label: "Default",
-    description: "Balanced mix of CPU, I/O, and Mixed workloads.",
-    config: DEFAULT_CONFIG,
-  },
-  cpu_bound: {
-    label: "CPU Bound (Round Robin)",
-    description: "Three CPU-heavy processes competing for the CPU under RR scheduling.",
+  // ── Scenario 1: Convoy Effect ──────────────────────────────────────────────
+  convoy: {
+    label: "Scenario 1 — Convoy Effect (FCFS)",
+    description: "P1 (burst=12) blocks P2 & P3 (burst=2) for 12 ticks under FCFS. Avg wait time will be huge. Switch to RR Q=2 in Configure to see P2 & P3 finish early.",
     config: {
-      algorithm: "RR",
+      algorithm: "FCFS",
       quantum: 2,
-      frames: 16,
+      frames: 8,
+      replacementPolicy: "FIFO",
       processes: [
-        { pid: 1, arrival: 0, burst: 8,  pages: "10,11,12,13,14,15,16,17", workloadType: "CPU" },
-        { pid: 2, arrival: 0, burst: 6,  pages: "20,21,22,23,24,25",       workloadType: "CPU" },
-        { pid: 3, arrival: 0, burst: 10, pages: "30,31,32,33,34,35,36,37,38,39", workloadType: "CPU" },
+        { pid: 1, arrival: 0, burst: 12, pages: pages([10], 12), workloadType: "CPU" },
+        { pid: 2, arrival: 1, burst: 2,  pages: pages([20], 2),  workloadType: "CPU" },
+        { pid: 3, arrival: 1, burst: 2,  pages: pages([30], 2),  workloadType: "CPU" },
       ],
     },
   },
-  memory_thrash: {
-    label: "Memory Thrashing",
-    description: "Only 4 frames — processes constantly evict each other's pages (FIFO replacement).",
+
+  // ── Scenario 2: Thrashing Trap ────────────────────────────────────────────
+  thrashing_trap: {
+    label: "Scenario 2 — Thrashing Trap (FIFO vs LRU)",
+    description: "3 frames, access pattern [1,2,3,4,1,2,5,1,2,3]. FIFO evicts pages still needed → many faults. Switch replacement to LRU in Configure to see fewer faults.",
     config: {
-      algorithm: "RR",
+      algorithm: "FCFS",
       quantum: 2,
-      frames: 4,
+      frames: 3,
+      replacementPolicy: "FIFO",
       processes: [
-        { pid: 1, arrival: 0, burst: 6, pages: "10,20,30,40,10,20", workloadType: "CPU" },
-        { pid: 2, arrival: 0, burst: 6, pages: "50,60,70,80,50,60", workloadType: "CPU" },
+        {
+          pid: 1,
+          arrival: 0,
+          burst: 10,
+          // Exact pattern from the spec — each entry is one tick's page access
+          pages: "1,2,3,4,1,2,5,1,2,3",
+          workloadType: "CPU",
+        },
       ],
     },
   },
-  deadlock_danger: {
-    label: "Deadlock Danger",
-    description: "Processes aggressively acquire and hold mutexes — watch for blocking chains.",
+
+  // ── Scenario 3: Deadlock / Priority Inversion ─────────────────────────────
+  deadlock_mutex: {
+    label: "Scenario 3 — Deadlock Danger (Mutex)",
+    description: "P2 grabs M1 first at tick 0. P1 requests M1 at tick 1 and goes Blocked. Watch the Locks panel: M1 owned by P2, P1 stuck in Blocked queue.",
     config: {
       algorithm: "RR",
       quantum: 3,
       frames: 8,
+      replacementPolicy: "FIFO",
       processes: [
-        { pid: 1, arrival: 0, burst: 6, pages: "10,11,12,13,14,15", mutexOps: "1:A,2:A,1:R,2:R", workloadType: "CPU" },
-        { pid: 2, arrival: 0, burst: 6, pages: "20,21,22,23,24,25", mutexOps: "2:A,1:A,2:R,1:R", workloadType: "CPU" },
-        { pid: 3, arrival: 0, burst: 4, pages: "30,31,32,33",       mutexOps: "1:A,1:R",          workloadType: "CPU" },
+        // P2 acquires M1 immediately — holds it for most of its burst
+        { pid: 2, arrival: 0, burst: 8,  pages: pages([20], 8),  mutexOps: "1:A,1:R", workloadType: "CPU" },
+        // P1 arrives same time but requests M1 one tick in — will block
+        { pid: 1, arrival: 0, burst: 6,  pages: pages([10], 6),  mutexOps: "1:A,1:R", workloadType: "CPU" },
+        // P3 competes for M1 too, creating a wait chain
+        { pid: 3, arrival: 0, burst: 4,  pages: pages([30], 4),  mutexOps: "1:A,1:R", workloadType: "CPU" },
       ],
     },
   },
-  mlfq_demo: {
-    label: "MLFQ — Demotion Race",
-    description: "Two CPU hogs race down Q1→Q2→Q3 while two I/O-bound processes stay pinned at Q1.",
-    config: {
-      algorithm: "MLFQ",
-      quantum: 2,
-      frames: 12,
-      processes: [
-        // CPU hogs — will exhaust every quantum and sink to Q3
-        { pid: 1, arrival: 0, burst: 12, pages: "10,11,12,13,14,15,16,17,18,19,10,11", workloadType: "CPU" },
-        { pid: 2, arrival: 0, burst: 10, pages: "20,21,22,23,24,25,26,27,28,29",       workloadType: "CPU" },
-        // I/O-bound — yield before quantum expires, stay in Q1
-        { pid: 3, arrival: 0, burst: 6,  pages: "30,31,32,33,34,35", ioOps: "2,2,2",   workloadType: "I/O" },
-        { pid: 4, arrival: 0, burst: 5,  pages: "40,41,42,43,44",    ioOps: "1,1",     workloadType: "I/O" },
-      ],
-    },
-  },
-  mlfq_full: {
-    label: "MLFQ — Full Showcase",
-    description: "All three queue levels active simultaneously: interactive I/O in Q1, mutex contention in Q2, batch CPU job grinding through Q3.",
+
+  // ── Scenario 4: Interactive vs Batch (MLFQ) ───────────────────────────────
+  mlfq_interactive: {
+    label: "Scenario 4 — Interactive vs Batch (MLFQ)",
+    description: "Batch jobs (P1, P4, P5) sink to Q2/Q3. Interactive processes (P2, P3, P6) stay in Q1 by yielding for I/O. P7 uses a mutex. Watch all three queue levels fill up simultaneously.",
     config: {
       algorithm: "MLFQ",
       quantum: 2,
       frames: 16,
+      replacementPolicy: "FIFO",
       processes: [
-        // P1 — interactive shell: short bursts + frequent I/O → stays in Q1 the whole run
-        { pid: 1, arrival: 0, burst: 8,  pages: "10,11,12,13,14,15,16,17", ioOps: "1,1,1,1",   workloadType: "I/O" },
-        // P2 — mixed app: some CPU, some I/O → drifts to Q2 then recovers via I/O yields
-        { pid: 2, arrival: 0, burst: 9,  pages: "20,21,22,23,24,25,26,27,28", ioOps: "2,2",    workloadType: "Mixed" },
-        // P3 — CPU hog with mutex: burns through Q1→Q2, acquires a lock in Q2, blocks P5
-        { pid: 3, arrival: 0, burst: 10, pages: "30,31,32,33,34,35,36,37,38,39", mutexOps: "1:A,1:R", workloadType: "CPU" },
-        // P4 — another CPU hog: sinks all the way to Q3 (FCFS batch territory)
-        { pid: 4, arrival: 0, burst: 14, pages: "40,41,42,43,44,45,46,47,48,49,40,41,42,43",   workloadType: "CPU" },
-        // P5 — tries to grab the same mutex as P3 → blocks in Q1, unblocks later
-        { pid: 5, arrival: 0, burst: 6,  pages: "50,51,52,53,54,55", mutexOps: "1:A,1:R",      workloadType: "Mixed" },
-        // P6 — pure batch job, long burst, no I/O → ends up in Q3 alongside P4
-        { pid: 6, arrival: 0, burst: 16, pages: "60,61,62,63,64,65,66,67,68,69,60,61,62,63,64,65", workloadType: "CPU" },
+        // ── Batch CPU hogs — never yield, demote all the way to Q3
+        { pid: 1, arrival: 0, burst: 20, pages: pages([10], 20), workloadType: "CPU" },
+        { pid: 4, arrival: 0, burst: 16, pages: pages([40], 16), workloadType: "CPU" },
+        { pid: 5, arrival: 2, burst: 18, pages: pages([50], 18), workloadType: "CPU" },
+
+        // ── Interactive / I/O-bound — yield frequently, stay pinned at Q1
+        { pid: 2, arrival: 0, burst: 10, pages: pages([20], 10), ioOps: "1,1,1,1,1",   workloadType: "I/O" },
+        { pid: 3, arrival: 1, burst: 8,  pages: pages([30], 8),  ioOps: "1,1,1",        workloadType: "I/O" },
+        { pid: 6, arrival: 3, burst: 12, pages: pages([60], 12), ioOps: "2,1,2,1",      workloadType: "Mixed" },
+
+        // ── Mixed — some CPU, some mutex contention, lands in Q2
+        { pid: 7, arrival: 2, burst: 10, pages: pages([70], 10), mutexOps: "1:A,1:R",   workloadType: "Mixed" },
+      ],
+    },
+  },
+
+  // ── Scenario 5: Cold Start vs Steady State ────────────────────────────────
+  cold_start: {
+    label: "Scenario 5 — Cold Start → Steady State (Large RAM)",
+    description: "16 frames, access pattern [10,10,10,10,11,11,11,11,10,10,10]. Two faults at ticks 1 & 5 (cold start), then pure hits forever. Proves large memory = 0% repeat faults.",
+    config: {
+      algorithm: "FCFS",
+      quantum: 2,
+      frames: 16,
+      replacementPolicy: "FIFO",
+      processes: [
+        {
+          pid: 1,
+          arrival: 0,
+          burst: 11,
+          // Exact pattern from the spec
+          pages: "10,10,10,10,11,11,11,11,10,10,10",
+          workloadType: "CPU",
+        },
+      ],
+    },
+  },
+
+  // ── Scenario 6: System Stress Test ───────────────────────────────────────
+  stress_test: {
+    label: "Scenario 6 — System Stress Test (Boss Level)",
+    description: "MLFQ, 4 frames, 2 mutexes, 4 mixed processes. Expect simultaneous page faults, mutex blocking, I/O waits, and MLFQ demotion all at once.",
+    config: {
+      algorithm: "MLFQ",
+      quantum: 2,
+      frames: 4,
+      replacementPolicy: "FIFO",
+      processes: [
+        // Heavy CPU hog — gets demoted, competes for M1
+        { pid: 1, arrival: 0, burst: 16, pages: pages([10,11,12,13], 16), mutexOps: "1:A,1:R",       workloadType: "CPU" },
+        // I/O-heavy — stays high in MLFQ, competes for M2
+        { pid: 2, arrival: 0, burst: 10, pages: pages([20,21,22,23], 10), ioOps: "1,1,1",  mutexOps: "2:A,2:R", workloadType: "I/O" },
+        // Mixed — competes for both mutexes
+        { pid: 3, arrival: 0, burst: 12, pages: pages([10,20,30,40], 12), mutexOps: "1:A,2:A,1:R,2:R", workloadType: "Mixed" },
+        // Short burst — gets starved by the others
+        { pid: 4, arrival: 2, burst: 8,  pages: pages([50,51,52,53], 8),  mutexOps: "2:A,2:R",       workloadType: "CPU" },
       ],
     },
   },
@@ -169,12 +229,16 @@ export function useKernel() {
     (async () => {
       try {
         const wasm = await import("mini-os-kernel");
+        // The wasm-bindgen glue exports an async init function as the default
+        // export. It must be called before any KernelHandle methods are used.
+        await wasm.default();
         if (cancelled) return;
         wasmRef.current  = wasm;
         handleRef.current = buildKernel(wasm, DEFAULT_CONFIG);
         setState(JSON.parse(handleRef.current.get_state()));
         setWasmReady(true);
-      } catch {
+      } catch (err) {
+        console.error("Failed to load WASM module:", err);
         setWasmReady(false);
       }
     })();
@@ -214,6 +278,14 @@ export function useKernel() {
     prevTerminatedCount.current = 0;
     setIsFinished(false);
   }, []);
+
+  const editProcess = useCallback((updated: ProcessConfig) => {
+    setConfig(prev => {
+      const next = { ...prev, processes: prev.processes.map(p => p.pid === updated.pid ? updated : p) };
+      applyConfig(next);
+      return next;
+    });
+  }, [applyConfig]);
 
   const tick = useCallback(() => {
     if (!handleRef.current) return;
@@ -299,5 +371,5 @@ export function useKernel() {
 
   const canStepBack = historyStack.length > 0;
 
-  return { state, config, isRunning, isFinished, wasmReady, tick, stepBack, canStepBack, toggleAutoRun, setAlgorithm, applyConfig, addProcess, loadPreset, ganttHistory, speedMs, setSpeedMs };
+  return { state, config, isRunning, isFinished, wasmReady, tick, stepBack, canStepBack, toggleAutoRun, setAlgorithm, applyConfig, addProcess, editProcess, loadPreset, ganttHistory, speedMs, setSpeedMs };
 }

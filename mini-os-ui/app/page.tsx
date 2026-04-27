@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { useKernel } from "@/hooks/useKernel";
 import type { Algorithm, KernelConfig, PresetName, ProcessConfig } from "@/hooks/useKernel";
 import ControlPanel from "@/components/ControlPanel";
@@ -9,6 +10,7 @@ import LockPanel from "@/components/LockPanel";
 import PerformancePanel from "@/components/PerformancePanel";
 import GanttChart from "@/components/GanttChart";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { EditProcess } from "@/components/EditProcess";
 
 const EMPTY_STATE = {
   clock: 0, algorithm: "RR", time_quantum: 2, replacement_policy: "FIFO",
@@ -19,8 +21,16 @@ const EMPTY_STATE = {
 };
 
 export default function Dashboard() {
-  const { state, config, isRunning, isFinished, wasmReady, tick, stepBack, canStepBack, toggleAutoRun, setAlgorithm, applyConfig, addProcess, loadPreset, ganttHistory, speedMs, setSpeedMs } = useKernel();
+  const { state, config, isRunning, isFinished, wasmReady, tick, stepBack, canStepBack, toggleAutoRun, setAlgorithm, applyConfig, addProcess, editProcess, loadPreset, ganttHistory, speedMs, setSpeedMs } = useKernel();
   const s = state ?? EMPTY_STATE;
+
+  // Edit dialog state — holds the ProcessConfig being edited, or null when closed
+  const [editingProcess, setEditingProcess] = useState<ProcessConfig | null>(null);
+
+  function handleEditClick(pid: number) {
+    const proc = config.processes.find(p => p.pid === pid);
+    if (proc) setEditingProcess(proc);
+  }
 
   const allPids = Array.from(new Set([
     ...config.processes.map(p => p.pid),
@@ -50,17 +60,28 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="flex flex-col gap-3">
-          <SchedulerView running={s.running} readyQueue={s.ready_queue} mlfqQueues={s.mlfq_queues} ioQueue={s.io_queue} blocked={s.blocked} algorithm={s.algorithm} timeQuantum={s.time_quantum} />
+          <SchedulerView
+            running={s.running} readyQueue={s.ready_queue} mlfqQueues={s.mlfq_queues}
+            ioQueue={s.io_queue} blocked={s.blocked} algorithm={s.algorithm}
+            timeQuantum={s.time_quantum} onEditProcess={handleEditClick}
+          />
           <PCBTable running={s.running} readyQueue={s.ready_queue} blocked={s.blocked} terminated={s.terminated} />
         </div>
         <div className="flex flex-col gap-3">
-          <MemoryGrid frames={s.frames} totalPageFaults={s.total_page_faults} />
+          <MemoryGrid frames={s.frames} totalPageFaults={s.total_page_faults} lastEvent={s.last_memory_event ?? null} replacementPolicy={s.replacement_policy} />
           <LockPanel mutexes={s.mutexes} />
           <PerformancePanel state={s as any} ganttHistory={ganttHistory} />
         </div>
       </div>
 
       <GanttChart history={ganttHistory} allPids={allPids} />
+
+      {/* Edit process dialog — rendered at root so it floats above everything */}
+      <EditProcess
+        process={editingProcess}
+        onClose={() => setEditingProcess(null)}
+        onSave={(updated) => { editProcess(updated); setEditingProcess(null); }}
+      />
     </main>
   );
 }

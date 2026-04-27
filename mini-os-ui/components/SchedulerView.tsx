@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/componen
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { LightningBoltIcon, ArrowRightIcon, LockClosedIcon, ArrowDownIcon } from "@radix-ui/react-icons";
+import { LightningBoltIcon, ArrowRightIcon, LockClosedIcon, ArrowDownIcon, Pencil1Icon } from "@radix-ui/react-icons";
 import type { ProcessSnapshot, IoQueueSnapshot } from "@/types/kernel";
 
 interface Props {
@@ -14,6 +14,7 @@ interface Props {
   blocked: ProcessSnapshot[];
   algorithm: string;
   timeQuantum: number | null;
+  onEditProcess?: (pid: number) => void;
 }
 
 const WORKLOAD_STYLE: Record<string, string> = {
@@ -26,18 +27,24 @@ function WorkloadBadge({ type }: { type: string }) {
   return <span className={`text-[8px] font-semibold rounded px-0.5 border ${WORKLOAD_STYLE[type] ?? WORKLOAD_STYLE["CPU"]}`}>{type}</span>;
 }
 
-function ProcessChip({ p, active }: { p: ProcessSnapshot; active?: boolean }) {
+function ProcessChip({ p, active, onEdit }: { p: ProcessSnapshot; active?: boolean; onEdit?: (pid: number) => void }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="block" />}>
-        <div className={`relative flex flex-col items-center justify-center rounded border px-2 py-1 min-w-[48px] transition-all duration-300 ${active ? "border-primary bg-primary/10 shadow-sm scale-105" : "border-border bg-muted/40"}`}>
+        <div
+          onClick={() => onEdit?.(p.pid)}
+          className={`relative flex flex-col items-center justify-center rounded border px-2 py-1 min-w-[48px] transition-all duration-300
+            ${active ? "border-primary bg-primary/10 shadow-sm scale-105" : "border-border bg-muted/40"}
+            ${onEdit ? "cursor-pointer hover:border-primary/60 hover:bg-primary/5" : ""}`}
+        >
           <span className={`font-mono font-bold text-xs ${active ? "text-primary" : "text-foreground"}`}>P{p.pid}</span>
           <span className="text-[9px] text-muted-foreground leading-tight">{p.remaining_burst_time}t</span>
           <div className="mt-0.5"><WorkloadBadge type={p.workload_type} /></div>
           {p.held_mutexes.length > 0 && <LockClosedIcon className="absolute top-0.5 right-0.5 text-orange-400 size-2" />}
+          {onEdit && <Pencil1Icon className="absolute bottom-0.5 right-0.5 text-muted-foreground/40 size-2" />}
         </div>
       </TooltipTrigger>
-      <TooltipContent>P{p.pid} · {p.workload_type} · {p.remaining_burst_time}t left · wait {p.waiting_time}t</TooltipContent>
+      <TooltipContent>P{p.pid} · {p.workload_type} · {p.remaining_burst_time}t left · wait {p.waiting_time}t{onEdit ? " · click to edit" : ""}</TooltipContent>
     </Tooltip>
   );
 }
@@ -84,8 +91,9 @@ const MLFQ_LEVEL_META = [
   { label: "Q3 — Low",    policy: "FCFS", quantumFn: () => null,            color: "text-muted-foreground", border: "border-border",        bg: "bg-muted/20"     },
 ];
 
-function MlfqLevelLane({ level, processes, baseQuantum, isRunningLevel }: {
+function MlfqLevelLane({ level, processes, baseQuantum, isRunningLevel, onEdit }: {
   level: number; processes: ProcessSnapshot[]; baseQuantum: number; isRunningLevel: boolean;
+  onEdit?: (pid: number) => void;
 }) {
   const meta = MLFQ_LEVEL_META[level];
   const quantum = meta.quantumFn(baseQuantum);
@@ -100,13 +108,13 @@ function MlfqLevelLane({ level, processes, baseQuantum, isRunningLevel }: {
       <div className="flex flex-wrap gap-1.5 min-h-[40px]">
         {processes.length === 0
           ? <div className="flex items-center justify-center w-full text-muted-foreground text-[10px]">Empty</div>
-          : processes.map((p) => <ProcessChip key={p.pid} p={p} />)}
+          : processes.map((p) => <ProcessChip key={p.pid} p={p} onEdit={onEdit} />)}
       </div>
     </div>
   );
 }
 
-export default function SchedulerView({ running, readyQueue, mlfqQueues, ioQueue, blocked, algorithm, timeQuantum }: Props) {
+export default function SchedulerView({ running, readyQueue, mlfqQueues, ioQueue, blocked, algorithm, timeQuantum, onEditProcess }: Props) {
   const isMlfq = algorithm === "MLFQ";
   const baseQuantum = timeQuantum ?? 2;
   const runningLevel = running?.mlfq_level ?? -1;
@@ -130,7 +138,7 @@ export default function SchedulerView({ running, readyQueue, mlfqQueues, ioQueue
             {running
               ? (
                 <div className="flex items-center gap-2">
-                  <ProcessChip p={running} active />
+                  <ProcessChip p={running} active onEdit={onEditProcess} />
                   {isMlfq && (
                     <Badge variant="outline" className={`text-[9px] py-0 px-1 h-4 ${MLFQ_LEVEL_META[runningLevel]?.color ?? ""}`}>
                       {MLFQ_LEVEL_META[runningLevel]?.label ?? `Q${runningLevel + 1}`}
@@ -148,7 +156,7 @@ export default function SchedulerView({ running, readyQueue, mlfqQueues, ioQueue
           <div className="space-y-1">
             {([0, 1, 2] as const).map((lvl) => (
               <div key={lvl}>
-                <MlfqLevelLane level={lvl} processes={mlfqQueues[lvl]} baseQuantum={baseQuantum} isRunningLevel={runningLevel === lvl} />
+                <MlfqLevelLane level={lvl} processes={mlfqQueues[lvl]} baseQuantum={baseQuantum} isRunningLevel={runningLevel === lvl} onEdit={onEditProcess} />
                 {lvl < 2 && (
                   <div className="flex justify-center my-0.5">
                     <Tooltip>
@@ -164,7 +172,7 @@ export default function SchedulerView({ running, readyQueue, mlfqQueues, ioQueue
           </div>
         ) : (
           <Lane label="Ready Queue" count={readyQueue.length} color="text-blue-400" empty="Empty">
-            {readyQueue.map((p) => <ProcessChip key={p.pid} p={p} />)}
+            {readyQueue.map((p) => <ProcessChip key={p.pid} p={p} onEdit={onEditProcess} />)}
           </Lane>
         )}
 

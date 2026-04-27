@@ -57,20 +57,16 @@ export default function PerformancePanel({ state, ganttHistory }: Props) {
       ...terminated,
     ];
 
-    // CPU Utilization — ticks where a process was running (not fault, not idle)
+    // CPU Utilization
     const runningTicks = ganttHistory.filter(e => e.state === "running").length;
     const faultTicks   = ganttHistory.filter(e => e.state === "fault").length;
     const totalTicks   = ganttHistory.length;
     const cpuUtil      = totalTicks > 0 ? (runningTicks / totalTicks) * 100 : 0;
 
-    // Avg Waiting Time — all processes we know about
-    const waitTimes = allProcesses.map(p => p.waiting_time);
-    const avgWait   = avg(waitTimes);
-
-    // Avg Turnaround Time — terminated only: burst_time + waiting_time (arrival=0 assumed)
+    // Avg Waiting / Turnaround / Response
+    const waitTimes     = allProcesses.map(p => p.waiting_time);
+    const avgWait       = avg(waitTimes);
     const avgTurnaround = avg(terminated.map(p => p.total_burst_time + p.waiting_time));
-
-    // Avg Response Time — first tick each PID appeared in ganttHistory as "running"
     const firstSeen: Record<number, number> = {};
     for (const e of ganttHistory) {
       if (e.state === "running" && e.pid !== null && !(e.pid in firstSeen)) {
@@ -80,65 +76,110 @@ export default function PerformancePanel({ state, ganttHistory }: Props) {
     const responseTimes = Object.values(firstSeen);
     const avgResponse   = avg(responseTimes);
 
-    // Throughput — completed processes per 10 ticks (scaled for readability)
+    // Throughput
     const throughput = clock > 0 ? (terminated.length / clock) * 10 : 0;
 
-    // Page fault rate — faults per total memory ticks
-    const memTicks    = ganttHistory.filter(e => e.state === "running" || e.state === "fault").length;
-    const faultRate   = memTicks > 0 ? (faultTicks / memTicks) * 100 : 0;
+    // ── Page Fault Analysis ──────────────────────────────────────────────────
+    const memTicks  = ganttHistory.filter(e => e.state === "running" || e.state === "fault").length;
+    const faultRate = memTicks > 0 ? (faultTicks / memTicks) * 100 : 0;
 
-    // Thrashing detection — fault rate over last 10 ticks ≥ 80%
-    const window10 = ganttHistory.slice(-10);
-    const windowFaults  = window10.filter(e => e.state === "fault").length;
-    const windowMemTicks = window10.filter(e => e.state === "running" || e.state === "fault").length;
+    // Cold-start (compulsory) faults: faults in the FIRST half of the run
+    // Capacity faults: faults in the SECOND half (working sets should be warm by then)
+    const half         = Math.floor(ganttHistory.length / 2);
+    const earlyTicks   = ganttHistory.slice(0, half);
+    const lateTicks    = ganttHistory.slice(half);
+    const earlyFaults  = earlyTicks.filter(e => e.state === "fault").length;
+    const earlyMem     = earlyTicks.filter(e => e.state === "running" || e.state === "fault").length;
+    const lateFaults   = lateTicks.filter(e => e.state === "fault").length;
+    const lateMem      = lateTicks.filter(e => e.state === "running" || e.state === "fault").length;
+    const earlyRate    = earlyMem  > 0 ? (earlyFaults / earlyMem)  * 100 : 0;
+    const lateRate     = lateMem   > 0 ? (lateFaults  / lateMem)   * 100 : 0;
+
+    // Fault rate trend: negative = improving (good), positive = worsening (bad)
+    const faultTrend   = ganttHistory.length >= 4 ? lateRate - earlyRate : null;
+
+    // Thrashing: fault rate over last 10 ticks ≥ 80%
+    const window10        = ganttHistory.slice(-10);
+    const windowFaults    = window10.filter(e => e.state === "fault").length;
+    const windowMemTicks  = window10.filter(e => e.state === "running" || e.state === "fault").length;
     const recentFaultRate = windowMemTicks > 0 ? (windowFaults / windowMemTicks) * 100 : 0;
-    const isThrashing = window10.length >= 10 && recentFaultRate >= 80;
+    const isThrashing     = window10.length >= 10 && recentFaultRate >= 80;
+
+    // Fault trend label
+    let trendLabel = "—";
+    let trendColor = "text-muted-foreground";
+    if (faultTrend !== null && ganttHistory.length >= 8) {
+      if (faultTrend <= -10) { trendLabel = `↓ ${Math.abs(faultTrend).toFixed(0)}%`; trendColor = "text-green-500"; }
+      else if (faultTrend >= 10) { trendLabel = `↑ ${faultTrend.toFixed(0)}%`;        trendColor = "text-red-500"; }
+      else                       { trendLabel = "→ stable";                            trendColor = "text-yellow-500"; }
+    }
 
     return {
       metrics: [
-      {
-        label: "CPU Utilization",
-        value: `${cpuUtil.toFixed(1)}%`,
-        sub: `${runningTicks}/${totalTicks} ticks`,
-        color: cpuUtil >= 70 ? "text-green-500" : cpuUtil >= 40 ? "text-yellow-500" : "text-red-500",
-        tip: "Percentage of ticks where a process was actively executing on the CPU.",
-      },
-      {
-        label: "Avg Wait Time",
-        value: `${avgWait.toFixed(1)}t`,
-        sub: `${allProcesses.length} processes`,
-        color: avgWait <= 3 ? "text-green-500" : avgWait <= 8 ? "text-yellow-500" : "text-red-500",
-        tip: "Average number of ticks each process spent in the ready queue waiting for the CPU.",
-      },
-      {
-        label: "Avg Turnaround",
-        value: terminated.length > 0 ? `${avgTurnaround.toFixed(1)}t` : "—",
-        sub: `${terminated.length} completed`,
-        color: "text-blue-400",
-        tip: "Average time from process arrival to completion (burst time + waiting time).",
-      },
-      {
-        label: "Avg Response",
-        value: responseTimes.length > 0 ? `${avgResponse.toFixed(1)}t` : "—",
-        sub: "first CPU access",
-        color: avgResponse <= 2 ? "text-green-500" : avgResponse <= 6 ? "text-yellow-500" : "text-red-500",
-        tip: "Average tick at which each process first received the CPU.",
-      },
-      {
-        label: "Throughput",
-        value: `${throughput.toFixed(2)}`,
-        sub: "proc / 10 ticks",
-        color: "text-violet-400",
-        tip: "Number of processes completed per 10 clock ticks.",
-      },
-      {
-        label: "Page Fault Rate",
-        value: `${faultRate.toFixed(1)}%`,
-        sub: `${faultTicks} faults`,
-        color: faultRate <= 10 ? "text-green-500" : faultRate <= 30 ? "text-yellow-500" : "text-red-500",
-        tip: "Percentage of memory accesses that resulted in a page fault (page not in RAM).",
-      },
-      ],
+        {
+          label: "CPU Utilization",
+          value: `${cpuUtil.toFixed(1)}%`,
+          sub: `${runningTicks}/${totalTicks} ticks`,
+          color: cpuUtil >= 70 ? "text-green-500" : cpuUtil >= 40 ? "text-yellow-500" : "text-red-500",
+          tip: "Percentage of ticks where a process was actively executing on the CPU.",
+        },
+        {
+          label: "Avg Wait Time",
+          value: `${avgWait.toFixed(1)}t`,
+          sub: `${allProcesses.length} processes`,
+          color: avgWait <= 3 ? "text-green-500" : avgWait <= 8 ? "text-yellow-500" : "text-red-500",
+          tip: "Average number of ticks each process spent in the ready queue waiting for the CPU.",
+        },
+        {
+          label: "Avg Turnaround",
+          value: terminated.length > 0 ? `${avgTurnaround.toFixed(1)}t` : "—",
+          sub: `${terminated.length} completed`,
+          color: "text-blue-400",
+          tip: "Average time from process arrival to completion (burst time + waiting time).",
+        },
+        {
+          label: "Avg Response",
+          value: responseTimes.length > 0 ? `${avgResponse.toFixed(1)}t` : "—",
+          sub: "first CPU access",
+          color: avgResponse <= 2 ? "text-green-500" : avgResponse <= 6 ? "text-yellow-500" : "text-red-500",
+          tip: "Average tick at which each process first received the CPU.",
+        },
+        {
+          label: "Throughput",
+          value: `${throughput.toFixed(2)}`,
+          sub: "proc / 10 ticks",
+          color: "text-violet-400",
+          tip: "Number of processes completed per 10 clock ticks.",
+        },
+        {
+          label: "Page Fault Rate",
+          value: `${faultRate.toFixed(1)}%`,
+          sub: `${faultTicks} total faults`,
+          color: faultRate <= 10 ? "text-green-500" : faultRate <= 30 ? "text-yellow-500" : "text-red-500",
+          tip: "Percentage of memory accesses that resulted in a page fault (page not in RAM).",
+        },
+        {
+          label: "Cold-Start Faults",
+          value: ganttHistory.length >= 4 ? `${earlyRate.toFixed(0)}%` : "—",
+          sub: `first half (${earlyFaults} faults)`,
+          color: "text-orange-400",
+          tip: "Fault rate during the first half of the run. These are compulsory (cold-start) faults — unavoidable on first access even with infinite RAM.",
+        },
+        {
+          label: "Capacity Faults",
+          value: ganttHistory.length >= 4 ? `${lateRate.toFixed(0)}%` : "—",
+          sub: `second half (${lateFaults} faults)`,
+          color: lateRate <= 5 ? "text-green-500" : lateRate <= 20 ? "text-yellow-500" : "text-red-500",
+          tip: "Fault rate during the second half of the run. Near-zero means RAM is large enough to hold all working sets. High means capacity faults — RAM is too small.",
+        },
+        {
+          label: "Fault Trend",
+          value: trendLabel,
+          sub: "early → late rate",
+          color: trendColor,
+          tip: "Change in fault rate from the first half to the second half. ↓ means the system warmed up and faults stopped — large memory is working. ↑ means capacity faults are ongoing.",
+        },
+      ] satisfies Metric[],
       isThrashing,
       recentFaultRate,
     };
@@ -161,9 +202,14 @@ export default function PerformancePanel({ state, ganttHistory }: Props) {
         </div>
       </CardHeader>
       <CardContent className="pt-2 pb-3 px-3">
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-9">
           {metrics.map((m) => <MetricCard key={m.label} m={m} />)}
         </div>
+        {/* Cold-start annotation */}
+        <p className="mt-2 text-[10px] text-muted-foreground leading-relaxed">
+          <span className="text-orange-400 font-semibold">Cold-Start Faults</span> are compulsory — every page must be fetched from disk on first access, even with infinite RAM.{" "}
+          <span className="text-green-500 font-semibold">Capacity Faults</span> near zero proves the memory is large enough to keep all working sets resident after warm-up.
+        </p>
       </CardContent>
     </Card>
   );
