@@ -6,46 +6,92 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { GearIcon } from "@radix-ui/react-icons";
-import type { KernelConfig } from "@/hooks/useKernel";
+import type { Algorithm, KernelConfig } from "@/hooks/useKernel";
 
 interface Props { config: KernelConfig; onApply: (cfg: KernelConfig) => void; }
 
+const ALGORITHMS: { value: Algorithm; label: string; description: string }[] = [
+  { value: "FCFS", label: "FCFS",         description: "First-Come, First-Served — non-preemptive" },
+  { value: "RR",   label: "Round Robin",  description: "Preemptive time-slicing with a fixed quantum" },
+  { value: "MLFQ", label: "MLFQ",         description: "3-level feedback queue — demotes CPU hogs automatically" },
+];
+
 export function SimSettings({ config, onApply }: Props) {
   const [open, setOpen] = useState(false);
+  const [algorithm, setAlgorithm] = useState<Algorithm>(config.algorithm);
   const [frames, setFrames] = useState(config.frames);
   const [quantum, setQuantum] = useState(config.quantum);
 
   function handleOpen(v: boolean) {
-    if (v) { setFrames(config.frames); setQuantum(config.quantum); }
+    if (v) {
+      setAlgorithm(config.algorithm);
+      setFrames(config.frames);
+      setQuantum(config.quantum);
+    }
     setOpen(v);
   }
 
-  function apply() { onApply({ ...config, frames, quantum }); setOpen(false); }
+  function apply() {
+    onApply({ ...config, algorithm, frames, quantum });
+    setOpen(false);
+  }
 
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogTrigger render={<Button size="sm" variant="outline" className="gap-1.5"><GearIcon />Settings</Button>} />
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader><DialogTitle>Simulation Settings</DialogTitle></DialogHeader>
+      <DialogTrigger render={<Button size="sm" variant="outline" className="gap-1.5"><GearIcon />Configure</Button>} />
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Pre-Flight Configuration</DialogTitle>
+          <p className="text-sm text-muted-foreground">Set up the simulation parameters before running.</p>
+        </DialogHeader>
+
         <div className="space-y-6 py-2">
+          {/* CPU Settings */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <Label>Physical Memory Frames</Label>
-              <span className="font-mono text-sm font-semibold text-primary">{frames}</span>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">CPU Settings</p>
+            <div className="grid grid-cols-3 gap-2">
+              {ALGORITHMS.map((a) => (
+                <button
+                  key={a.value}
+                  type="button"
+                  onClick={() => setAlgorithm(a.value)}
+                  className={`rounded-lg border p-3 text-left transition-colors ${algorithm === a.value ? "border-primary bg-primary/10" : "border-border hover:bg-muted"}`}
+                >
+                  <p className={`text-sm font-semibold ${algorithm === a.value ? "text-primary" : ""}`}>{a.label}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{a.description}</p>
+                </button>
+              ))}
             </div>
-            <Slider min={2} max={32} step={2} value={[frames]} onValueChange={(v) => setFrames(Array.isArray(v) ? v[0] : v)} />
-            <p className="text-xs text-muted-foreground">Range: 2 – 32 frames.</p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>
+                  Time Quantum
+                  {algorithm === "FCFS" && <span className="ml-2 text-xs text-muted-foreground">(FCFS only)</span>}
+                  {algorithm === "MLFQ" && <span className="ml-2 text-xs text-muted-foreground">(Q1 base — Q2 doubles)</span>}
+                </Label>
+                <span className="font-mono text-sm font-semibold text-primary">{quantum}</span>
+              </div>
+              <Slider min={1} max={10} step={1} value={[quantum]} onValueChange={(v) => setQuantum(Array.isArray(v) ? v[0] : v)} disabled={algorithm === "FCFS"} />
+              <p className="text-xs text-muted-foreground">Range: 1 – 10 ticks.</p>
+            </div>
           </div>
+
           <Separator />
+
+          {/* Memory Settings */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <Label>Round Robin Quantum {config.algorithm !== "RR" && <span className="ml-2 text-xs text-muted-foreground">(inactive)</span>}</Label>
-              <span className="font-mono text-sm font-semibold text-primary">{quantum}</span>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Memory Settings</p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>Physical Memory Frames</Label>
+                <span className="font-mono text-sm font-semibold text-primary">{frames}</span>
+              </div>
+              <Slider min={2} max={32} step={2} value={[frames]} onValueChange={(v) => setFrames(Array.isArray(v) ? v[0] : v)} />
+              <p className="text-xs text-muted-foreground">Range: 2 – 32 frames. Lower = more page faults.</p>
             </div>
-            <Slider min={1} max={10} step={1} value={[quantum]} onValueChange={(v) => setQuantum(Array.isArray(v) ? v[0] : v)} disabled={config.algorithm !== "RR"} />
-            <p className="text-xs text-muted-foreground">Range: 1 – 10 ticks.</p>
           </div>
         </div>
+
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
           <Button onClick={apply}>Apply &amp; Reset</Button>

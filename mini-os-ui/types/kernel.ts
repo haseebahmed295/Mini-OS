@@ -6,6 +6,7 @@ export interface ProcessSnapshot {
   waiting_time: number;
   held_mutexes: number[];
   workload_type: string;
+  mlfq_level: number;
 }
 
 export interface IoQueueSnapshot {
@@ -13,6 +14,7 @@ export interface IoQueueSnapshot {
   state: string;
   remaining_io_ticks: number;
   workload_type: string;
+  mlfq_level: number;
 }
 
 export interface FrameSnapshot {
@@ -34,6 +36,7 @@ export interface KernelState {
   time_quantum: number | null;
   running: ProcessSnapshot | null;
   ready_queue: ProcessSnapshot[];
+  mlfq_queues: [ProcessSnapshot[], ProcessSnapshot[], ProcessSnapshot[]];
   io_queue: IoQueueSnapshot[];
   blocked: ProcessSnapshot[];
   terminated: ProcessSnapshot[];
@@ -41,3 +44,4 @@ export interface KernelState {
   total_page_faults: number;
   mutexes: MutexSnapshot[];
 }
+

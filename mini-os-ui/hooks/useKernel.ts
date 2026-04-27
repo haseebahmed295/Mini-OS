@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KernelState } from "@/types/kernel";
 
-export type Algorithm = "FCFS" | "RR";
+export type Algorithm = "FCFS" | "RR" | "MLFQ";
 
 export interface ProcessConfig {
   pid: number;
@@ -30,6 +30,72 @@ export const DEFAULT_CONFIG: KernelConfig = {
     { pid: 2, arrival: 0, burst: 4, pages: "20,21,22,20",    ioOps: "2,3",  workloadType: "I/O" },
     { pid: 3, arrival: 0, burst: 5, pages: "30,31,30,32,33", ioOps: "2",    workloadType: "Mixed" },
   ],
+};
+
+export type PresetName = "default" | "cpu_bound" | "memory_thrash" | "deadlock_danger" | "mlfq_demo" | "mlfq_full";
+
+export const PRESETS: Record<PresetName, { label: string; description: string; config: KernelConfig }> = {
+  default: {
+    label: "Default",
+    description: "Balanced mix of CPU, I/O, and Mixed workloads.",
+    config: DEFAULT_CONFIG,
+  },
+  cpu_bound: {
+    label: "CPU Bound (Round Robin)",
+    description: "Three CPU-heavy processes competing for the CPU under RR scheduling.",
+    config: {
+      algorithm: "RR",
+      quantum: 2,
+      frames: 16,
+      processes: [
+        { pid: 1, arrival: 0, burst: 8,  pages: "10,11,12,13,14,15,16,17", workloadType: "CPU" },
+        { pid: 2, arrival: 0, burst: 6,  pages: "20,21,22,23,24,25",       workloadType: "CPU" },
+        { pid: 3, arrival: 0, burst: 10, pages: "30,31,32,33,34,35,36,37,38,39", workloadType: "CPU" },
+      ],
+    },
+  },
+  memory_thrash: {
+    label: "Memory Thrashing",
+    description: "Only 4 frames — processes constantly evict each other's pages (FIFO replacement).",
+    config: {
+      algorithm: "RR",
+      quantum: 2,
+      frames: 4,
+      processes: [
+        { pid: 1, arrival: 0, burst: 6, pages: "10,20,30,40,10,20", workloadType: "CPU" },
+        { pid: 2, arrival: 0, burst: 6, pages: "50,60,70,80,50,60", workloadType: "CPU" },
+      ],
+    },
+  },
+  deadlock_danger: {
+    label: "Deadlock Danger",
+    description: "Processes aggressively acquire and hold mutexes — watch for blocking chains.",
+    config: {
+      algorithm: "RR",
+      quantum: 3,
+      frames: 8,
+      processes: [
+        { pid: 1, arrival: 0, burst: 6, pages: "10,11,12,13,14,15", mutexOps: "1:A,2:A,1:R,2:R", workloadType: "CPU" },
+        { pid: 2, arrival: 0, burst: 6, pages: "20,21,22,23,24,25", mutexOps: "2:A,1:A,2:R,1:R", workloadType: "CPU" },
+        { pid: 3, arrival: 0, burst: 4, pages: "30,31,32,33",       mutexOps: "1:A,1:R",          workloadType: "CPU" },
+      ],
+    },
+  },
+  mlfq_demo: {
+    label: "MLFQ Demo",
+    description: "Watch CPU hogs get demoted from Q1→Q2→Q3 while I/O processes stay high-priority.",
+    config: {
+      algorithm: "MLFQ",
+      quantum: 2,
+      frames: 12,
+      processes: [
+        { pid: 1, arrival: 0, burst: 10, pages: "10,11,12,13,14,15,16,17,18,19", workloadType: "CPU" },
+        { pid: 2, arrival: 0, burst: 8,  pages: "20,21,22,23,24,25,26,27",       workloadType: "CPU" },
+        { pid: 3, arrival: 0, burst: 6,  pages: "30,31,32,33,34,35", ioOps: "2,2", workloadType: "I/O" },
+        { pid: 4, arrival: 0, burst: 5,  pages: "40,41,42,43,44",    ioOps: "1",   workloadType: "Mixed" },
+      ],
+    },
+  },
 };
 
 export function useKernel() {
@@ -127,5 +193,9 @@ export function useKernel() {
 
   useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
 
-  return { state, config, isRunning, isFinished, wasmReady, tick, toggleAutoRun, setAlgorithm, applyConfig, addProcess };
+  const loadPreset = useCallback((name: PresetName) => {
+    applyConfig(PRESETS[name].config);
+  }, [applyConfig]);
+
+  return { state, config, isRunning, isFinished, wasmReady, tick, toggleAutoRun, setAlgorithm, applyConfig, addProcess, loadPreset };
 }

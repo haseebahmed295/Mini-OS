@@ -8,6 +8,7 @@ pub struct Kernel {
     pub scheduler: Scheduler,
     pub running_process: Option<ProcessControlBlock>,
     pub terminated_processes: Vec<ProcessControlBlock>,
+    /// Used for RR/FCFS mode. In MLFQ mode the scheduler provides per-level quantums.
     pub time_quantum: Option<u32>,
     pub current_slice_time: u32,
     pub memory: MemoryManager,
@@ -15,10 +16,10 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    pub fn new(time_quantum: Option<u32>, total_frames: usize) -> Self {
+    pub fn new(time_quantum: Option<u32>, total_frames: usize, mlfq_mode: bool) -> Self {
         Kernel {
             clock: 0,
-            scheduler: Scheduler::new(),
+            scheduler: Scheduler::new(mlfq_mode),
             running_process: None,
             time_quantum,
             current_slice_time: 0,
@@ -28,18 +29,33 @@ impl Kernel {
         }
     }
 
+    /// Effective quantum for the currently running process.
+    fn effective_quantum(&self) -> Option<u32> {
+        if self.scheduler.mlfq_mode {
+            if let Some(p) = &self.running_process {
+                return self.scheduler.quantum_for_level(p.mlfq_level);
+            }
+            None
+        } else {
+            self.time_quantum
+        }
+    }
+
     pub fn tick(&mut self) {
-        // 1. Tick down I/O timers — processes that finish I/O re-enter the ready queue
+        // 1. Tick down I/O timers
         self.scheduler.tick_io();
 
-        // 2. Dispatch a process if the CPU is idle
+        // 2. Dispatch if CPU is idle
         if self.running_process.is_none() {
             self.running_process = self.scheduler.dispatch();
+            self.current_slice_time = 0;
         }
 
-        // 3. Increment waiting time for ready processes
-        for process in self.scheduler.ready_queue.iter_mut() {
-            process.wait_tick();
+        // 3. Increment waiting time for all ready processes
+        for q in self.scheduler.queues.iter_mut() {
+            for process in q.iter_mut() {
+                process.wait_tick();
+            }
         }
 
         // 4. Execute the running process
@@ -69,9 +85,8 @@ impl Kernel {
                 }
             }
 
-            // 4b. I/O request this tick?
+            // 4b. I/O request this tick? — process yields CPU voluntarily (stays at same MLFQ level)
             if let Some(io_duration) = process.io_requests.pop_front() {
-                // Pull the process off the CPU and send it to the I/O queue
                 self.scheduler.send_to_io(process, io_duration);
                 self.running_process = None;
                 self.current_slice_time = 0;
@@ -100,17 +115,27 @@ impl Kernel {
                 self.running_process = None;
                 self.current_slice_time = 0;
 
-            } else if let Some(quantum) = self.time_quantum {
-                if self.current_slice_time >= quantum {
-                    process.state = ProcessState::Ready;
-                    self.scheduler.add_process(process);
-                    self.running_process = None;
-                    self.current_slice_time = 0;
+            } else {
+                let quantum = self.effective_quantum();
+                if let Some(q) = quantum {
+                    if self.current_slice_time >= q {
+                        // Quantum expired — CPU hog detected
+                        if self.scheduler.mlfq_mode {
+                            // Demote to next level
+                            self.scheduler.demote_process(process);
+                        } else {
+                            process.state = ProcessState::Ready;
+                            self.scheduler.add_process(process);
+                        }
+                        self.running_process = None;
+                        self.current_slice_time = 0;
+                    } else {
+                        self.running_process = Some(process);
+                    }
                 } else {
+                    // FCFS — run to completion
                     self.running_process = Some(process);
                 }
-            } else {
-                self.running_process = Some(process);
             }
         }
 
@@ -122,10 +147,11 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::ProcessControlBlock;
 
     #[test]
     fn test_full_fcfs_simulation() {
-        let mut kernel = Kernel::new(None, 2);
+        let mut kernel = Kernel::new(None, 2, false);
         let p1 = ProcessControlBlock::new(1, 0, 3, vec![10, 11, 12]);
         let p2 = ProcessControlBlock::new(2, 0, 2, vec![20, 21]);
         kernel.scheduler.add_process(p1);
@@ -140,13 +166,10 @@ mod tests {
 
     #[test]
     fn test_io_preempts_cpu() {
-        // P1 has 3 burst ticks but requests I/O after tick 1 (duration 2).
-        // So: tick 1 runs, tick 2 I/O starts (2 ticks), ticks 3-4 I/O, tick 5 P1 resumes.
-        let mut kernel = Kernel::new(None, 4);
+        let mut kernel = Kernel::new(None, 4, false);
         let p1 = ProcessControlBlock::new(1, 0, 3, vec![10, 11, 12])
-            .with_io_requests(vec![2]); // I/O fires on first CPU tick, lasts 2 ticks
+            .with_io_requests(vec![2]);
         kernel.scheduler.add_process(p1);
-
         while kernel.terminated_processes.len() < 1 {
             kernel.tick();
             if kernel.clock > 20 { panic!("Timeout!"); }
@@ -156,7 +179,7 @@ mod tests {
 
     #[test]
     fn test_mutex_blocks_and_unblocks() {
-        let mut kernel = Kernel::new(None, 4);
+        let mut kernel = Kernel::new(None, 4, false);
         let p1 = ProcessControlBlock::new(1, 0, 3, vec![10, 11, 12])
             .with_mutex_requests(vec![(1, true), (1, false)]);
         let p2 = ProcessControlBlock::new(2, 0, 2, vec![20, 21])
@@ -169,5 +192,36 @@ mod tests {
         }
         assert_eq!(kernel.terminated_processes.len(), 2);
         assert_eq!(kernel.terminated_processes[0].pid, 1);
+    }
+
+    #[test]
+    fn test_mlfq_demotes_cpu_hog() {
+        let mut kernel = Kernel::new(None, 4, true);
+        // P1 has 6 burst ticks — should exhaust Q0 quantum (2) and drop to Q1
+        let p1 = ProcessControlBlock::new(1, 0, 6, vec![10, 11, 12, 13, 14, 15]);
+        kernel.scheduler.add_process(p1);
+
+        // Run for 3 ticks (quantum=2 → should demote after tick 2)
+        kernel.tick(); kernel.tick(); kernel.tick();
+
+        // After quantum expiry the process should be in Q1
+        let in_q1 = kernel.scheduler.queues[1].iter().any(|p| p.pid == 1);
+        let in_q0 = kernel.scheduler.queues[0].iter().any(|p| p.pid == 1);
+        assert!(in_q1 || kernel.running_process.as_ref().map(|p| p.mlfq_level).unwrap_or(0) >= 1,
+            "P1 should have been demoted: q0={} q1={}", in_q0, in_q1);
+    }
+
+    #[test]
+    fn test_mlfq_io_yield_stays_same_level() {
+        let mut kernel = Kernel::new(None, 4, true);
+        // P1 yields after 1 tick for I/O — should stay at level 0
+        let p1 = ProcessControlBlock::new(1, 0, 3, vec![10, 11, 12])
+            .with_io_requests(vec![2]);
+        kernel.scheduler.add_process(p1);
+
+        kernel.tick(); // P1 runs 1 tick, then hits I/O → goes to io_queue at level 0
+        // P1 should be in io_queue, not demoted
+        assert_eq!(kernel.scheduler.io_queue.len(), 1);
+        assert_eq!(kernel.scheduler.io_queue[0].process.mlfq_level, 0);
     }
 }

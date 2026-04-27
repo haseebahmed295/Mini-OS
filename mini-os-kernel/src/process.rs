@@ -38,6 +38,8 @@ pub struct ProcessControlBlock {
     pub held_mutexes: Vec<u32>,
     /// Workload classification for display
     pub workload_type: String,
+    /// MLFQ priority level: 0 = highest (Q1), 1 = medium (Q2), 2 = lowest (Q3)
+    pub mlfq_level: u8,
 }
 
 impl ProcessControlBlock {
@@ -59,6 +61,7 @@ impl ProcessControlBlock {
             mutex_requests: VecDeque::new(),
             held_mutexes: Vec::new(),
             workload_type: "CPU".into(),
+            mlfq_level: 0,
         }
     }
 

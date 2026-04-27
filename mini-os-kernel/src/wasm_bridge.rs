@@ -13,6 +13,7 @@ pub struct ProcessSnapshot {
     pub waiting_time: u32,
     pub held_mutexes: Vec<u32>,
     pub workload_type: String,
+    pub mlfq_level: u8,
 }
 
 #[derive(Serialize)]
@@ -21,6 +22,7 @@ pub struct IoQueueSnapshot {
     pub state: String,
     pub remaining_io_ticks: u32,
     pub workload_type: String,
+    pub mlfq_level: u8,
 }
 
 #[derive(Serialize)]
@@ -44,7 +46,10 @@ pub struct KernelState {
     pub algorithm: String,
     pub time_quantum: Option<u32>,
     pub running: Option<ProcessSnapshot>,
+    /// Flat ready queue (non-MLFQ mode) — always populated for backward compat
     pub ready_queue: Vec<ProcessSnapshot>,
+    /// MLFQ per-level queues (populated only in MLFQ mode)
+    pub mlfq_queues: [Vec<ProcessSnapshot>; 3],
     pub io_queue: Vec<IoQueueSnapshot>,
     pub blocked: Vec<ProcessSnapshot>,
     pub terminated: Vec<ProcessSnapshot>,
@@ -62,6 +67,7 @@ fn pcb_to_snapshot(p: &ProcessControlBlock) -> ProcessSnapshot {
         waiting_time: p.waiting_time,
         held_mutexes: p.held_mutexes.clone(),
         workload_type: p.workload_type.clone(),
+        mlfq_level: p.mlfq_level,
     }
 }
 
@@ -75,9 +81,10 @@ pub struct KernelHandle {
 impl KernelHandle {
     #[wasm_bindgen(constructor)]
     pub fn new(algorithm: &str, time_quantum: u32, total_frames: usize) -> KernelHandle {
+        let mlfq_mode = algorithm == "MLFQ";
         let quantum = if algorithm == "RR" { Some(time_quantum) } else { None };
         KernelHandle {
-            kernel: Kernel::new(quantum, total_frames),
+            kernel: Kernel::new(quantum, total_frames, mlfq_mode),
             algorithm: algorithm.to_string(),
         }
     }
@@ -89,8 +96,6 @@ impl KernelHandle {
         self.kernel.scheduler.add_process(pcb);
     }
 
-    /// io_ops: comma-separated durations, one per CPU tick that triggers I/O. e.g. "3,2"
-    /// mutex_ops: "1:A,1:R" format
     pub fn add_process_full(
         &mut self,
         pid: u32,
@@ -168,7 +173,17 @@ impl KernelHandle {
 
     pub fn get_state(&self) -> String {
         let running = self.kernel.running_process.as_ref().map(pcb_to_snapshot);
-        let ready_queue = self.kernel.scheduler.ready_queue.iter().map(pcb_to_snapshot).collect();
+
+        let mlfq_queues: [Vec<ProcessSnapshot>; 3] = [
+            self.kernel.scheduler.queues[0].iter().map(pcb_to_snapshot).collect(),
+            self.kernel.scheduler.queues[1].iter().map(pcb_to_snapshot).collect(),
+            self.kernel.scheduler.queues[2].iter().map(pcb_to_snapshot).collect(),
+        ];
+
+        // Flat ready_queue for backward compat (non-MLFQ) — just Q0
+        let ready_queue: Vec<ProcessSnapshot> = self.kernel.scheduler.queues[0]
+            .iter().map(pcb_to_snapshot).collect();
+
         let blocked = self.kernel.scheduler.blocked_queue.iter().map(pcb_to_snapshot).collect();
         let terminated = self.kernel.terminated_processes.iter().map(pcb_to_snapshot).collect();
 
@@ -178,6 +193,7 @@ impl KernelHandle {
                 state: "Waiting".into(),
                 remaining_io_ticks: e.remaining_io_ticks,
                 workload_type: e.process.workload_type.clone(),
+                mlfq_level: e.process.mlfq_level,
             })
             .collect();
 
@@ -205,6 +221,7 @@ impl KernelHandle {
             time_quantum: self.kernel.time_quantum,
             running,
             ready_queue,
+            mlfq_queues,
             io_queue,
             blocked,
             terminated,
@@ -218,8 +235,6 @@ impl KernelHandle {
 
     pub fn is_finished(&self) -> bool {
         self.kernel.running_process.is_none()
-            && self.kernel.scheduler.ready_queue.is_empty()
-            && self.kernel.scheduler.blocked_queue.is_empty()
-            && self.kernel.scheduler.io_queue.is_empty()
+            && self.kernel.scheduler.is_empty()
     }
 }

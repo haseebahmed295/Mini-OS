@@ -1,11 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PlayIcon, PauseIcon, TrackNextIcon, ReloadIcon, CheckCircledIcon, ExclamationTriangleIcon, GearIcon, PlusIcon } from "@radix-ui/react-icons";
-import type { Algorithm, KernelConfig, ProcessConfig } from "@/hooks/useKernel";
+import {
+  PlayIcon, PauseIcon, TrackNextIcon, ReloadIcon,
+  CheckCircledIcon, ExclamationTriangleIcon, MixerHorizontalIcon, ChevronDownIcon,
+} from "@radix-ui/react-icons";
+import type { Algorithm, KernelConfig, PresetName, ProcessConfig } from "@/hooks/useKernel";
+import { PRESETS } from "@/hooks/useKernel";
 import { SimSettings } from "@/components/SimSettings";
 import { AddProcess } from "@/components/AddProcess";
 
@@ -20,11 +24,30 @@ interface Props {
   onAlgorithmChange: (algo: Algorithm) => void;
   onApplyConfig: (cfg: KernelConfig) => void;
   onAddProcess: (p: ProcessConfig) => void;
+  onLoadPreset: (name: PresetName) => void;
 }
 
-export default function ControlPanel({ clock, config, isRunning, isFinished, wasmReady, onTick, onToggleAutoRun, onAlgorithmChange, onApplyConfig, onAddProcess }: Props) {
+export default function ControlPanel({
+  clock, config, isRunning, isFinished, wasmReady,
+  onTick, onToggleAutoRun, onAlgorithmChange, onApplyConfig, onAddProcess, onLoadPreset,
+}: Props) {
   const [mounted, setMounted] = useState(false);
+  const [scenarioOpen, setScenarioOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   useEffect(() => setMounted(true), []);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!scenarioOpen) return;
+    function handler(e: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setScenarioOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [scenarioOpen]);
+
   const disabled = mounted && (!wasmReady || isFinished);
   const digits = String(clock).padStart(4, "0").split("");
 
@@ -42,14 +65,12 @@ export default function ControlPanel({ clock, config, isRunning, isFinished, was
 
       <Separator orientation="vertical" className="h-8" />
 
-      {/* Algorithm */}
+      {/* Algorithm badge (read-only — change via Configure) */}
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted-foreground uppercase tracking-wider">Algorithm</span>
-        {(["FCFS", "RR"] as Algorithm[]).map((algo) => (
-          <Button key={algo} size="sm" variant={config.algorithm === algo ? "default" : "outline"} onClick={() => onAlgorithmChange(algo)}>
-            {algo === "RR" ? "Round Robin" : "FCFS"}
-          </Button>
-        ))}
+        <Badge variant="outline" className="font-mono">
+          {config.algorithm}{config.algorithm === "RR" ? ` · Q=${config.quantum}` : ""}
+        </Badge>
       </div>
 
       <Separator orientation="vertical" className="h-8" />
@@ -69,6 +90,28 @@ export default function ControlPanel({ clock, config, isRunning, isFinished, was
       </Button>
 
       <Separator orientation="vertical" className="h-8" />
+
+      {/* Load Scenario dropdown */}
+      <div className="relative" ref={dropdownRef}>
+        <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setScenarioOpen((v) => !v)}>
+          <MixerHorizontalIcon />Load Scenario<ChevronDownIcon className="ml-0.5 opacity-60" />
+        </Button>
+        {scenarioOpen && (
+          <div className="absolute left-0 top-full mt-1 z-50 w-72 rounded-xl border bg-popover shadow-lg overflow-hidden">
+            {(Object.entries(PRESETS) as [PresetName, typeof PRESETS[PresetName]][]).map(([key, preset]) => (
+              <button
+                key={key}
+                type="button"
+                className="w-full text-left px-4 py-3 hover:bg-muted transition-colors border-b last:border-b-0"
+                onClick={() => { onLoadPreset(key); setScenarioOpen(false); }}
+              >
+                <p className="text-sm font-semibold">{preset.label}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{preset.description}</p>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       <SimSettings config={config} onApply={onApplyConfig} />
       <AddProcess config={config} onAdd={onAddProcess} />
