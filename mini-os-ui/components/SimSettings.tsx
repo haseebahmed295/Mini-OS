@@ -38,7 +38,7 @@ export function SimSettings({ config, onApply }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogTrigger render={<Button size="sm" variant="outline" className="gap-1.5"><GearIcon />Configure</Button>} />
+      <DialogTrigger render={<Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1"><GearIcon />Configure</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Pre-Flight Configuration</DialogTitle>

@@ -52,7 +52,7 @@ export function AddProcess({ config, onAdd }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogTrigger render={<Button size="sm" variant="outline" className="gap-1.5"><PlusIcon />Add Process</Button>} />
+      <DialogTrigger render={<Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1"><PlusIcon />Add</Button>} />
       <DialogContent className="sm:max-w-sm">
         <DialogHeader><DialogTitle>Add New Process</DialogTitle></DialogHeader>
         <div className="space-y-4 py-2">

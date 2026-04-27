@@ -79,27 +79,27 @@ export default function MemoryGrid({ frames, totalPageFaults }: Props) {
 
   return (
     <Card>
-      <CardHeader className="border-b">
-        <CardTitle className="flex items-center gap-2"><LayersIcon className="text-primary" />Physical Memory</CardTitle>
-        <CardAction className="flex items-center gap-2">
-          <Badge variant="outline">{occupied}/{frames.length} frames</Badge>
-          <Badge variant={totalPageFaults > 0 ? "destructive" : "outline"} className="gap-1">
-            {totalPageFaults > 0 && <ExclamationTriangleIcon />}{totalPageFaults} faults
+      <CardHeader className="border-b py-2 px-3">
+        <CardTitle className="flex items-center gap-1.5 text-sm"><LayersIcon className="text-primary size-3.5" />Physical Memory</CardTitle>
+        <CardAction className="flex items-center gap-1.5">
+          <Badge variant="outline" className="text-xs py-0">{occupied}/{frames.length} frames</Badge>
+          <Badge variant={totalPageFaults > 0 ? "destructive" : "outline"} className="gap-1 text-xs py-0">
+            {totalPageFaults > 0 && <ExclamationTriangleIcon className="size-3" />}{totalPageFaults} faults
           </Badge>
         </CardAction>
       </CardHeader>
-      <CardContent className="pt-4 space-y-5">
+      <CardContent className="pt-2 pb-3 px-3 space-y-3">
         {pidEntries.length > 0 && <MemoryPartitionBar entries={pidEntries} free={free} total={frames.length} />}
-        <div className="overflow-y-auto max-h-72">
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+        <div className="overflow-y-auto max-h-52">
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
             {frames.map((frame) => (
               <Tooltip key={frame.frame_index}>
                 <TooltipTrigger render={<span className="block" />}>
-                  <div className={`relative flex flex-col items-center justify-center rounded-lg border p-2 min-h-[56px] cursor-default transition-all duration-300 ${frame.pid !== null ? frameColor(frame.pid) : "border-border bg-muted/30 text-muted-foreground"}`}>
-                    <span className="absolute top-1 left-1.5 text-[9px] opacity-50 font-mono">F{frame.frame_index}</span>
+                  <div className={`relative flex flex-col items-center justify-center rounded border p-1 min-h-[44px] cursor-default transition-all duration-300 ${frame.pid !== null ? frameColor(frame.pid) : "border-border bg-muted/30 text-muted-foreground"}`}>
+                    <span className="absolute top-0.5 left-1 text-[8px] opacity-50 font-mono">F{frame.frame_index}</span>
                     {frame.pid !== null ? (
-                      <><span className="font-mono font-bold text-sm">P{frame.pid}</span><span className="text-[10px] opacity-75">pg {frame.page}</span></>
-                    ) : <span className="text-xs">—</span>}
+                      <><span className="font-mono font-bold text-xs">P{frame.pid}</span><span className="text-[9px] opacity-75">pg {frame.page}</span></>
+                    ) : <span className="text-[10px]">—</span>}
                   </div>
                 </TooltipTrigger>
                 <TooltipContent>Frame {frame.frame_index}: {frame.pid !== null ? `P${frame.pid} · page ${frame.page}` : "empty"}</TooltipContent>

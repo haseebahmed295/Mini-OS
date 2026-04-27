@@ -1,6 +1,6 @@
 use crate::process::{ProcessControlBlock, ProcessState};
 use crate::scheduler::Scheduler;
-use crate::memory::MemoryManager;
+use crate::memory::{MemoryManager, MemoryEvent, ReplacementPolicy};
 use crate::mutex::MutexManager;
 
 pub struct Kernel {
@@ -8,15 +8,25 @@ pub struct Kernel {
     pub scheduler: Scheduler,
     pub running_process: Option<ProcessControlBlock>,
     pub terminated_processes: Vec<ProcessControlBlock>,
-    /// Used for RR/FCFS mode. In MLFQ mode the scheduler provides per-level quantums.
     pub time_quantum: Option<u32>,
     pub current_slice_time: u32,
     pub memory: MemoryManager,
     pub mutexes: MutexManager,
+    /// The most recent memory event — exposed to the UI for eviction animation.
+    pub last_memory_event: Option<MemoryEvent>,
 }
 
 impl Kernel {
     pub fn new(time_quantum: Option<u32>, total_frames: usize, mlfq_mode: bool) -> Self {
+        Kernel::with_policy(time_quantum, total_frames, mlfq_mode, ReplacementPolicy::FIFO)
+    }
+
+    pub fn with_policy(
+        time_quantum: Option<u32>,
+        total_frames: usize,
+        mlfq_mode: bool,
+        policy: ReplacementPolicy,
+    ) -> Self {
         Kernel {
             clock: 0,
             scheduler: Scheduler::new(mlfq_mode),
@@ -24,18 +34,16 @@ impl Kernel {
             time_quantum,
             current_slice_time: 0,
             terminated_processes: Vec::new(),
-            memory: MemoryManager::new(total_frames),
+            memory: MemoryManager::with_policy(total_frames, policy),
             mutexes: MutexManager::new(),
+            last_memory_event: None,
         }
     }
 
-    /// Effective quantum for the currently running process.
-    fn effective_quantum(&self) -> Option<u32> {
+    /// Effective quantum for the given process level.
+    fn effective_quantum(&self, mlfq_level: u8) -> Option<u32> {
         if self.scheduler.mlfq_mode {
-            if let Some(p) = &self.running_process {
-                return self.scheduler.quantum_for_level(p.mlfq_level);
-            }
-            None
+            self.scheduler.quantum_for_level(mlfq_level)
         } else {
             self.time_quantum
         }
@@ -86,17 +94,36 @@ impl Kernel {
             }
 
             // 4b. I/O request this tick? — process yields CPU voluntarily (stays at same MLFQ level)
-            if let Some(io_duration) = process.io_requests.pop_front() {
-                self.scheduler.send_to_io(process, io_duration);
-                self.running_process = None;
-                self.current_slice_time = 0;
-                self.clock += 1;
-                return;
+            // Only fire I/O if the process has used at least 1 CPU tick this slice,
+            // so an I/O op doesn't consume the entire quantum without doing any work.
+            if self.current_slice_time > 0 {
+                if let Some(io_duration) = process.io_requests.pop_front() {
+                    self.scheduler.send_to_io(process, io_duration);
+                    self.running_process = None;
+                    self.current_slice_time = 0;
+                    self.clock += 1;
+                    return;
+                }
             }
 
             // 4c. Memory access
+            // On a page fault the CPU stalls for this tick while the page loads from disk.
+            // The page number is pushed back so next tick it re-accesses as a hit, then executes.
             if let Some(page_number) = process.memory_requests.pop_front() {
-                let _is_hit = self.memory.access_page(process.pid, page_number);
+                let event = self.memory.access_page(process.pid, page_number);
+                let is_fault = matches!(event, MemoryEvent::Fault { .. });
+                self.last_memory_event = Some(event);
+                if is_fault {
+                    // Put the page back — next tick it will be a hit and execution proceeds
+                    process.memory_requests.push_front(page_number);
+                    process.state = ProcessState::Ready;
+                    let level = if self.scheduler.mlfq_mode { process.mlfq_level as usize } else { 0 };
+                    self.scheduler.queues[level].push_front(process);
+                    self.running_process = None;
+                    // Stall tick does not count against the quantum
+                    self.clock += 1;
+                    return;
+                }
             }
 
             // 4d. CPU tick
@@ -116,7 +143,7 @@ impl Kernel {
                 self.current_slice_time = 0;
 
             } else {
-                let quantum = self.effective_quantum();
+                let quantum = self.effective_quantum(process.mlfq_level);
                 if let Some(q) = quantum {
                     if self.current_slice_time >= q {
                         // Quantum expired — CPU hog detected

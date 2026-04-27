@@ -1,6 +1,7 @@
 use wasm_bindgen::prelude::*;
 use serde::Serialize;
 use crate::kernel::Kernel;
+use crate::memory::{MemoryEvent, ReplacementPolicy};
 use crate::process::ProcessControlBlock;
 use crate::mutex::MutexState;
 
@@ -45,16 +46,16 @@ pub struct KernelState {
     pub clock: u32,
     pub algorithm: String,
     pub time_quantum: Option<u32>,
+    pub replacement_policy: String,
     pub running: Option<ProcessSnapshot>,
-    /// Flat ready queue (non-MLFQ mode) — always populated for backward compat
     pub ready_queue: Vec<ProcessSnapshot>,
-    /// MLFQ per-level queues (populated only in MLFQ mode)
     pub mlfq_queues: [Vec<ProcessSnapshot>; 3],
     pub io_queue: Vec<IoQueueSnapshot>,
     pub blocked: Vec<ProcessSnapshot>,
     pub terminated: Vec<ProcessSnapshot>,
     pub frames: Vec<FrameSnapshot>,
     pub total_page_faults: u32,
+    pub last_memory_event: Option<MemoryEvent>,
     pub mutexes: Vec<MutexSnapshot>,
 }
 
@@ -82,11 +83,18 @@ impl KernelHandle {
     #[wasm_bindgen(constructor)]
     pub fn new(algorithm: &str, time_quantum: u32, total_frames: usize) -> KernelHandle {
         let mlfq_mode = algorithm == "MLFQ";
-        let quantum = if algorithm == "RR" { Some(time_quantum) } else { None };
+        let quantum = if algorithm == "RR" || algorithm == "MLFQ" { Some(time_quantum) } else { None };
         KernelHandle {
             kernel: Kernel::new(quantum, total_frames, mlfq_mode),
             algorithm: algorithm.to_string(),
         }
+    }
+
+    /// Swap the replacement policy mid-simulation (resets memory state).
+    pub fn set_replacement_policy(&mut self, policy: &str) {
+        let p = if policy == "LRU" { ReplacementPolicy::LRU } else { ReplacementPolicy::FIFO };
+        let total_frames = self.kernel.memory.total_frames;
+        self.kernel.memory = crate::memory::MemoryManager::with_policy(total_frames, p);
     }
 
     pub fn add_process(&mut self, pid: u32, arrival_time: u32, burst_time: u32, memory_pages: &str) {
@@ -219,6 +227,10 @@ impl KernelHandle {
             clock: self.kernel.clock,
             algorithm: self.algorithm.clone(),
             time_quantum: self.kernel.time_quantum,
+            replacement_policy: match self.kernel.memory.policy {
+                ReplacementPolicy::FIFO => "FIFO".into(),
+                ReplacementPolicy::LRU  => "LRU".into(),
+            },
             running,
             ready_queue,
             mlfq_queues,
@@ -227,6 +239,7 @@ impl KernelHandle {
             terminated,
             frames,
             total_page_faults: self.kernel.memory.total_page_faults,
+            last_memory_event: self.kernel.last_memory_event.clone(),
             mutexes,
         };
 

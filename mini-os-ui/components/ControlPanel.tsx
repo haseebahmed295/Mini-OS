@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  PlayIcon, PauseIcon, TrackNextIcon, ReloadIcon,
+  PlayIcon, PauseIcon, TrackNextIcon, ReloadIcon, TrackPreviousIcon,
   CheckCircledIcon, ExclamationTriangleIcon, MixerHorizontalIcon, ChevronDownIcon,
 } from "@radix-ui/react-icons";
 import type { Algorithm, KernelConfig, PresetName, ProcessConfig } from "@/hooks/useKernel";
@@ -19,17 +19,28 @@ interface Props {
   isRunning: boolean;
   isFinished: boolean;
   wasmReady: boolean;
+  canStepBack: boolean;
+  speedMs: number;
   onTick: () => void;
+  onStepBack: () => void;
   onToggleAutoRun: () => void;
+  onSetSpeed: (ms: number) => void;
   onAlgorithmChange: (algo: Algorithm) => void;
   onApplyConfig: (cfg: KernelConfig) => void;
   onAddProcess: (p: ProcessConfig) => void;
   onLoadPreset: (name: PresetName) => void;
 }
 
+const SPEEDS: { label: string; ms: number }[] = [
+  { label: "0.5×", ms: 1200 },
+  { label: "1×",   ms: 600  },
+  { label: "2×",   ms: 300  },
+  { label: "5×",   ms: 120  },
+];
+
 export default function ControlPanel({
-  clock, config, isRunning, isFinished, wasmReady,
-  onTick, onToggleAutoRun, onAlgorithmChange, onApplyConfig, onAddProcess, onLoadPreset,
+  clock, config, isRunning, isFinished, wasmReady, canStepBack, speedMs,
+  onTick, onStepBack, onToggleAutoRun, onSetSpeed, onAlgorithmChange, onApplyConfig, onAddProcess, onLoadPreset,
 }: Props) {
   const [mounted, setMounted] = useState(false);
   const [scenarioOpen, setScenarioOpen] = useState(false);
@@ -52,61 +63,84 @@ export default function ControlPanel({
   const digits = String(clock).padStart(4, "0").split("");
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-5 py-3 shadow-sm">
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-sm">
       {/* Cycle counter */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground uppercase tracking-wider">Cycle</span>
-        <div className="flex gap-1">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Cycle</span>
+        <div className="flex gap-0.5">
           {digits.map((d, i) => (
-            <div key={i} className="flex h-9 w-7 items-center justify-center rounded-md bg-primary font-mono text-lg font-bold text-primary-foreground tabular-nums shadow-sm shadow-primary/40 transition-all duration-200">{d}</div>
+            <div key={i} className="flex h-7 w-5 items-center justify-center rounded bg-primary font-mono text-sm font-bold text-primary-foreground tabular-nums shadow-sm shadow-primary/40 transition-all duration-200">{d}</div>
           ))}
         </div>
       </div>
 
-      <Separator orientation="vertical" className="h-8" />
+      <Separator orientation="vertical" className="h-6" />
 
-      {/* Algorithm badge (read-only — change via Configure) */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground uppercase tracking-wider">Algorithm</span>
-        <Badge variant="outline" className="font-mono">
-          {config.algorithm}{config.algorithm === "RR" ? ` · Q=${config.quantum}` : ""}
+      {/* Algorithm badge */}
+      <div className="flex items-center gap-1.5">
+        <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Algo</span>
+        <Badge variant="outline" className="font-mono text-xs py-0">
+          {config.algorithm}{config.algorithm === "RR" ? ` Q=${config.quantum}` : ""}
         </Badge>
       </div>
 
-      <Separator orientation="vertical" className="h-8" />
+      <Separator orientation="vertical" className="h-6" />
 
       {/* Playback */}
       <Tooltip>
         <TooltipTrigger render={<span />}>
-          <Button size="sm" variant="outline" onClick={onTick} disabled={disabled}>
-            <TrackNextIcon className="mr-1.5" />Step
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onStepBack} disabled={!canStepBack || isRunning}>
+            <TrackPreviousIcon className="mr-1" />Back
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Rewind one tick</TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger render={<span />}>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onTick} disabled={disabled}>
+            <TrackNextIcon className="mr-1" />Step
           </Button>
         </TooltipTrigger>
         <TooltipContent>Advance one CPU tick</TooltipContent>
       </Tooltip>
 
-      <Button size="sm" variant={isRunning ? "destructive" : "default"} onClick={onToggleAutoRun} disabled={disabled}>
-        {isRunning ? <><PauseIcon className="mr-1.5" />Pause</> : <><PlayIcon className="mr-1.5" />Auto-Run</>}
+      <Button size="sm" variant={isRunning ? "destructive" : "default"} className="h-7 px-2 text-xs" onClick={onToggleAutoRun} disabled={disabled}>
+        {isRunning ? <><PauseIcon className="mr-1" />Pause</> : <><PlayIcon className="mr-1" />Run</>}
       </Button>
 
-      <Separator orientation="vertical" className="h-8" />
+      {/* Speed selector */}
+      <div className="flex items-center gap-0.5 rounded border bg-muted/30 p-0.5">
+        {SPEEDS.map(s => (
+          <button
+            key={s.ms}
+            type="button"
+            onClick={() => onSetSpeed(s.ms)}
+            className={`h-6 px-1.5 rounded text-[10px] font-semibold transition-colors ${speedMs === s.ms ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      <Separator orientation="vertical" className="h-6" />
 
       {/* Load Scenario dropdown */}
       <div className="relative" ref={dropdownRef}>
-        <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setScenarioOpen((v) => !v)}>
-          <MixerHorizontalIcon />Load Scenario<ChevronDownIcon className="ml-0.5 opacity-60" />
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => setScenarioOpen((v) => !v)}>
+          <MixerHorizontalIcon />Scenario<ChevronDownIcon className="opacity-60" />
         </Button>
         {scenarioOpen && (
-          <div className="absolute left-0 top-full mt-1 z-50 w-72 rounded-xl border bg-popover shadow-lg overflow-hidden">
+          <div className="absolute left-0 top-full mt-1 z-50 w-64 rounded-lg border bg-popover shadow-lg overflow-hidden">
             {(Object.entries(PRESETS) as [PresetName, typeof PRESETS[PresetName]][]).map(([key, preset]) => (
               <button
                 key={key}
                 type="button"
-                className="w-full text-left px-4 py-3 hover:bg-muted transition-colors border-b last:border-b-0"
+                className="w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b last:border-b-0"
                 onClick={() => { onLoadPreset(key); setScenarioOpen(false); }}
               >
-                <p className="text-sm font-semibold">{preset.label}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{preset.description}</p>
+                <p className="text-xs font-semibold">{preset.label}</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">{preset.description}</p>
               </button>
             ))}
           </div>
@@ -118,14 +152,14 @@ export default function ControlPanel({
 
       {isFinished && (
         <>
-          <Separator orientation="vertical" className="h-8" />
-          <Badge variant="outline" className="gap-1 text-green-600 border-green-600">
-            <CheckCircledIcon />Complete
+          <Separator orientation="vertical" className="h-6" />
+          <Badge variant="outline" className="gap-1 text-xs text-green-600 border-green-600 py-0">
+            <CheckCircledIcon />Done
           </Badge>
           <Tooltip>
             <TooltipTrigger render={<span />}>
-              <Button size="sm" variant="ghost" onClick={() => onApplyConfig(config)}>
-                <ReloadIcon className="mr-1.5" />Reset
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onApplyConfig(config)}>
+                <ReloadIcon className="mr-1" />Reset
               </Button>
             </TooltipTrigger>
             <TooltipContent>Restart with current settings</TooltipContent>
@@ -134,8 +168,8 @@ export default function ControlPanel({
       )}
 
       {!wasmReady && (
-        <Badge variant="outline" className="ml-auto gap-1 text-yellow-600 border-yellow-600">
-          <ExclamationTriangleIcon />Run wasm-pack build first
+        <Badge variant="outline" className="ml-auto gap-1 text-xs text-yellow-600 border-yellow-600 py-0">
+          <ExclamationTriangleIcon />wasm-pack build first
         </Badge>
       )}
     </div>

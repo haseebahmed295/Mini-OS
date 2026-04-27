@@ -6,10 +6,12 @@ pub enum ProcessState {
     New,
     Ready,
     Running,
-    /// Waiting for an I/O operation to complete. Stores remaining I/O ticks.
+    /// Waiting for an I/O operation to complete.
     Waiting,
     /// Blocked waiting to acquire a mutex. Stores the mutex ID.
     Blocked(u32),
+    /// Stalled for one tick while a page fault is being serviced (loading from disk).
+    PageFaultStall,
     Terminated,
 }
 
@@ -107,12 +109,13 @@ impl ProcessControlBlock {
 
     pub fn state_label(&self) -> String {
         match &self.state {
-            ProcessState::New        => "New".into(),
-            ProcessState::Ready      => "Ready".into(),
-            ProcessState::Running    => "Running".into(),
-            ProcessState::Waiting    => "Waiting".into(),
-            ProcessState::Blocked(m) => format!("Blocked(M{})", m),
-            ProcessState::Terminated => "Terminated".into(),
+            ProcessState::New            => "New".into(),
+            ProcessState::Ready          => "Ready".into(),
+            ProcessState::Running        => "Running".into(),
+            ProcessState::Waiting        => "Waiting".into(),
+            ProcessState::Blocked(m)     => format!("Blocked(M{})", m),
+            ProcessState::PageFaultStall => "PageFault".into(),
+            ProcessState::Terminated     => "Terminated".into(),
         }
     }
 }

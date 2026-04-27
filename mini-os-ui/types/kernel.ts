@@ -30,10 +30,22 @@ export interface MutexSnapshot {
   wait_queue: number[];
 }
 
+export interface MemoryEvent {
+  kind: "Hit" | "Fault";
+  frame_index: number;
+  page_number: number;
+  logical_address: number;
+  offset: number;
+  // Fault only
+  evicted_pid?: number | null;
+  evicted_page?: number | null;
+}
+
 export interface KernelState {
   clock: number;
   algorithm: string;
   time_quantum: number | null;
+  replacement_policy: string;
   running: ProcessSnapshot | null;
   ready_queue: ProcessSnapshot[];
   mlfq_queues: [ProcessSnapshot[], ProcessSnapshot[], ProcessSnapshot[]];
@@ -42,6 +54,7 @@ export interface KernelState {
   terminated: ProcessSnapshot[];
   frames: FrameSnapshot[];
   total_page_faults: number;
+  last_memory_event: MemoryEvent | null;
   mutexes: MutexSnapshot[];
 }
 
